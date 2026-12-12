@@ -4206,6 +4206,12 @@ private:
                 : Text(cabbird::MessageId::CommonDisable);
         float width = Scaled(36.0f) + std::max(
             Scaled(74.0f), ImGui::CalcTextSize(primary_label).x + Scaled(38.0f));
+        if (can_open) {
+            const float bar_width = compact_secondary
+                ? Scaled(30.0f)
+                : std::max(Scaled(74.0f), ImGui::CalcTextSize(Text(cabbird::MessageId::CommonBar)).x + Scaled(38.0f));
+            width += Scaled(6.0f) + bar_width;
+        }
         const bool show_reload = ShowPluginReloadAction(plugin);
         if (show_reload) width += Scaled(compact_secondary ? 36.0f : 82.0f);
         const auto* repository_plugin = RepositoryPlugin(plugin.id);
@@ -4328,6 +4334,12 @@ private:
             intent.bool_value = !plugin.visible;
             SubmitIntent(std::move(intent));
         };
+        const auto submit_bar = [this, &plugin] {
+            Intent intent = model_.NewIntent(
+                cabbird::PlatformUiIntentKind::SetPluginBar, plugin.id, Mutation::SetBar);
+            intent.bool_value = !plugin.bar_visible;
+            SubmitIntent(std::move(intent));
+        };
         const auto submit_reload = [this, &plugin] {
             SubmitIntent(model_.NewIntent(
                 cabbird::PlatformUiIntentKind::ReloadPlugin, plugin.id, Mutation::Reload));
@@ -4343,7 +4355,7 @@ private:
             : state == cabbird::PlatformUiPluginState::DependencyBlocked
                 ? Text(cabbird::MessageId::PluginsViewStatus)
                 : Text(cabbird::MessageId::CommonDisable);
-        const ShellGlyph primary_glyph = can_open ? (plugin.visible ? ShellGlyph::EyeOff : ShellGlyph::Eye)
+        const ShellGlyph primary_glyph = can_open ? ShellGlyph::Layers
             : state == cabbird::PlatformUiPluginState::Disabled ? ShellGlyph::Play
             : state == cabbird::PlatformUiPluginState::Faulted ? ShellGlyph::Refresh
             : state == cabbird::PlatformUiPluginState::DependencyBlocked ? ShellGlyph::Info
@@ -4372,9 +4384,26 @@ private:
         if (!primary_allowed) DrawTooltip(
             frozen ? Text(cabbird::MessageId::OperationInProgress)
                    : PluginToggleDisabledReason(plugin).c_str());
+        const float bar_width = can_open
+            ? (compact_secondary
+                ? Scaled(30.0f)
+                : std::max(Scaled(74.0f), ImGui::CalcTextSize(Text(cabbird::MessageId::CommonBar)).x + Scaled(38.0f)))
+            : 0.0f;
+        float used_extra = 0.0f;
+        if (can_open && favorite_block + primary_width + Scaled(6.0f) + bar_width <= available) {
+            ImGui::SameLine(0.0f, Scaled(6.0f));
+            const char* bar_label = Text(cabbird::MessageId::CommonBar);
+            const ShellGlyph bar_glyph = plugin.bar_visible ? ShellGlyph::Eye : ShellGlyph::EyeOff;
+            const bool bar_pressed = compact_secondary
+                ? DrawShellIconButton("detail-bar", bar_glyph, bar_label, !frozen, plugin.bar_visible)
+                : DrawShellCommandButton("detail-bar", bar_label, bar_glyph, plugin.bar_visible,
+                    !frozen, ImVec2(bar_width, Scaled(30.0f)));
+            if (bar_pressed) submit_bar();
+            used_extra += Scaled(6.0f) + bar_width;
+        }
         const bool show_reload = ShowPluginReloadAction(plugin);
         const float reload_width = Scaled(compact_secondary ? 30.0f : 76.0f);
-        if (show_reload && favorite_block + primary_width + Scaled(6.0f) + reload_width <= available) {
+        if (show_reload && favorite_block + primary_width + used_extra + Scaled(6.0f) + reload_width <= available) {
             ImGui::SameLine(0.0f, Scaled(6.0f));
             const bool reload_pressed = compact_secondary
                 ? DrawShellIconButton("detail-reload", ShellGlyph::Refresh,
@@ -4388,7 +4417,7 @@ private:
         }
         const bool show_uninstall = repository_plugin != nullptr && !repository_removed;
         const bool show_more = developer_mode_ || show_uninstall;
-        const float used_width = favorite_block + primary_width +
+        const float used_width = favorite_block + primary_width + used_extra +
             (show_reload ? Scaled(6.0f) + reload_width : 0.0f);
         if (show_more && used_width + Scaled(34.0f) <= available) {
             ImGui::SameLine(0.0f, Scaled(4.0f));
@@ -7843,6 +7872,10 @@ private:
             case cabbird::PlatformUiIntentKind::SetPluginVisible:
                 succeeded = target_exists &&
                     plugins_.SetVisible(intent.subject_id, intent.bool_value);
+                break;
+            case cabbird::PlatformUiIntentKind::SetPluginBar:
+                succeeded = target_exists &&
+                    plugins_.SetBarVisible(intent.subject_id, intent.bool_value);
                 break;
             default:
                 has_backend = false;

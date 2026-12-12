@@ -196,6 +196,7 @@ enum class PlatformUiIntentKind : std::uint8_t {
     ReloadPlugin,
     ReloadAllInstalled,
     SetPluginVisible,
+    SetPluginBar,
     OpenRoute,
     ViewPluginLogs,
 };
@@ -208,6 +209,7 @@ enum class PlatformUiPluginMutation : std::uint8_t {
     Enable,
     Disable,
     SetVisible,
+    SetBar,
     ReloadAll,
 };
 

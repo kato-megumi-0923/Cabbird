@@ -2,6 +2,7 @@
 #include "cabbird/plugin_manager.hpp"
 
 #include "cabbird/json.hpp"
+#include "cabbird/host_ui_service.hpp"
 #include "cabbird/adapter_service_registry.hpp"
 #include "cabbird/i18n.hpp"
 #include "cabbird/plugin_capability_policy.hpp"
@@ -6432,7 +6433,8 @@ void PluginManager::Draw(void* imgui_context, const bool persistent_overlays_onl
         ReconcileWindowVisibility(*plugin);
         if (persistent_overlays_only &&
             !plugin->service_context.capabilities.HasCapability("ui-overlay-persistent")) continue;
-        const bool overlay_only = persistent_overlays_only || !plugin->view.visible;
+        const bool hide_menu_bar = cabbird::HostUiMenusCollapsed() && !plugin->view.bar_visible;
+        const bool overlay_only = persistent_overlays_only || !plugin->view.visible || hide_menu_bar;
         const bool draw_hidden_overlay = overlay_only &&
             plugin->service_context.capabilities.HasCapability("ui-overlay");
         if (plugin->faulted || (overlay_only && !draw_hidden_overlay)) continue;
@@ -7316,6 +7318,18 @@ bool PluginManager::SetVisible(std::string_view plugin_id, bool visible) {
     (*found)->ui_proxy_context.reopen_requested = visible;
     ReconcileWindowVisibility(*(*found));
     return (*found)->view.visibility_control;
+}
+
+bool PluginManager::SetBarVisible(std::string_view plugin_id, bool visible) {
+    const auto found = std::find_if(plugins_.begin(), plugins_.end(), [&](const auto& plugin) {
+        return plugin->view.id == plugin_id;
+    });
+    if (found == plugins_.end() || !(*found)->view.visibility_control) return false;
+    (*found)->view.bar_visible = visible;
+    if (visible && !(*found)->view.visible) {
+        return SetVisible(plugin_id, true);
+    }
+    return true;
 }
 
 }  // namespace cabbird

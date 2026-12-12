@@ -104,6 +104,7 @@ struct PluginView {
     std::filesystem::path source;
     std::filesystem::path package_directory;
     bool visible{true};
+    bool bar_visible{};
     bool visibility_control{};
     bool enabled{true};
     std::uint64_t generation{};
@@ -292,6 +293,7 @@ public:
     }
     [[nodiscard]] std::filesystem::path PackageDirectory(std::string_view plugin_id) const;
     bool SetVisible(std::string_view plugin_id, bool visible);
+    bool SetBarVisible(std::string_view plugin_id, bool visible);
     void Log(CabbirdCoreLogLevelV1 level, std::string message);
     void LogPlugin(
         CabbirdCoreLogLevelV1 level,

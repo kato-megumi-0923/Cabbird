@@ -138,7 +138,8 @@ PlatformUiAffectedSetPreflight PreflightPluginMutation(
                     }
                 }
             }
-        } else if (result.mutation == PlatformUiPluginMutation::SetVisible) {
+        } else if (result.mutation == PlatformUiPluginMutation::SetVisible ||
+                   result.mutation == PlatformUiPluginMutation::SetBar) {
             if (!target->visibility_control || !target->IsRunning()) {
                 result.decision = PlatformUiPreflightDecision::Blocked;
                 result.reason = "plugin does not expose an active visibility control";

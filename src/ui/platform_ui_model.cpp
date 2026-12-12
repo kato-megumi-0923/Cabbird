@@ -168,7 +168,8 @@ bool SamePluginControlState(
     const InstalledPluginView& left, const InstalledPluginView& right) noexcept {
     return left.id == right.id && left.generation == right.generation &&
         left.state == right.state && left.enabled == right.enabled &&
-        left.visible == right.visible && left.visibility_control == right.visibility_control &&
+        left.visible == right.visible && left.bar_visible == right.bar_visible &&
+        left.visibility_control == right.visibility_control &&
         left.has_runtime_view == right.has_runtime_view &&
         left.has_catalog_entry == right.has_catalog_entry &&
         left.catalog_status == right.catalog_status && left.compatible == right.compatible &&
@@ -402,6 +403,9 @@ PlatformUiPluginMutation ResolvePlatformUiMutation(
     if (intent.kind == PlatformUiIntentKind::SetPluginVisible) {
         return PlatformUiPluginMutation::SetVisible;
     }
+    if (intent.kind == PlatformUiIntentKind::SetPluginBar) {
+        return PlatformUiPluginMutation::SetBar;
+    }
     return intent.mutation;
 }
 
@@ -410,7 +414,8 @@ bool IsMutationIntent(PlatformUiIntentKind kind) noexcept {
         kind == PlatformUiIntentKind::SetPluginEnabled ||
         kind == PlatformUiIntentKind::ReloadPlugin ||
         kind == PlatformUiIntentKind::ReloadAllInstalled ||
-        kind == PlatformUiIntentKind::SetPluginVisible;
+        kind == PlatformUiIntentKind::SetPluginVisible ||
+        kind == PlatformUiIntentKind::SetPluginBar;
 }
 
 bool MatchesPluginSearch(const InstalledPluginView& plugin, std::string_view search) noexcept {
