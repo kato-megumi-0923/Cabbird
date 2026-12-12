@@ -34,14 +34,16 @@ class ItemPickup final {
                                      const char* name, const char* result) {
         return r.Value<T>(r.Invoke(r.Method(owner, name, result), object), result);
     }
-    static bool Near(const Vec3& point, const CabbirdUnityPlayerSnapshotV1& player, float radius) {
+    static bool DistanceSq(const Vec3& point, const CabbirdUnityPlayerSnapshotV1& player, float radius, double& out) {
         double square{};
         for (std::size_t i{}; i < 3; ++i) {
             if (!std::isfinite(point[i])) return false;
             const auto delta = point[i] - player.position[i];
             square += delta * delta;
         }
-        return square <= static_cast<double>(radius) * radius;
+        if (square > static_cast<double>(radius) * radius) return false;
+        out = square;
+        return true;
     }
     static bool InstanceOf(const CabbirdIl2CppApiV2& api, Object* object, n::ClassInfo* type) {
         return object && api.v1.il2cpp_class_is_assignable_from(type, api.v1.il2cpp_object_get_class(object));
@@ -96,9 +98,13 @@ class ItemPickup final {
             "System.Int32", "System.Int32", "System.Boolean", "Protocal.Cs.WorldObjInteractType",
             "System.Boolean", "Azur.Gameplay.Core.Net.OnNetMsgCallback", "System.Int32", "System.Int32",
             "Protocal.Cs.ExtWorldContext", "System.UInt32", "System.UInt32"});
-        int sent{};
+        struct ItemCandidate {
+            double distSq{};
+            int id{};
+            int config{};
+        };
+        std::vector<ItemCandidate> candidates;
         for (auto* handle : Snapshot(r, list.Get())) {
-            if (sent >= settings.maxSends) break;
             if (!handle || !Value<bool>(r, handle, kHandle, "IsValid", "System.Boolean")) continue;
             n::Root entity(r, r.Invoke(r.Method(kHandle, "get_entity", kEntity), handle));
             if (!entity.Get()) continue;
@@ -110,9 +116,21 @@ class ItemPickup final {
             if (id <= 0 || config <= 0 || itemDue_.contains(id)) continue;
             if (InstanceOf(api, entity.Get(), r.Class(kItem)) &&
                 r.Read<int>(data.Get(), "<registeredID>k__BackingField", "System.Int32") > 0) continue;
-            if (!Near(Value<Vec3>(r, data.Get(), kData, "GetPosition", "UnityEngine.Vector3"), player, settings.distance)) continue;
+            double distSq{};
+            if (!DistanceSq(Value<Vec3>(r, data.Get(), kData, "GetPosition", "UnityEngine.Vector3"),
+                            player, settings.distance, distSq)) continue;
             const auto category = Category(r, config);
             if (category < 0 || !settings.itemCategories[category]) continue;
+            candidates.push_back({distSq, id, config});
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const ItemCandidate& a, const ItemCandidate& b) {
+            return a.distSq < b.distSq;
+        });
+        int sent{};
+        for (const auto& item : candidates) {
+            if (sent >= settings.maxSends) break;
+            auto id = item.id;
+            auto config = item.config;
             itemDue_[id] = now + 2000;
             bool no{}; int zero{}; std::uint32_t zeroUnsigned{};
             r.Invoke(interact, map, {&config, &id, &no, &normal_, &no, nullptr, &zero, &zero,
@@ -140,9 +158,13 @@ class ItemPickup final {
         Object* output = r.New(listType);
         r.Invoke(getAll, manager.Get(), {&output});
         n::Root list(r, output);
-        int sent{};
+        struct BookCandidate {
+            double distSq{};
+            int id{};
+            Object* object{};
+        };
+        std::vector<BookCandidate> candidates;
         for (auto* object : Snapshot(r, list.Get())) {
-            if (sent >= budget) break;
             if (!object || !Value<bool>(r, object, kInteract, "get_IsEnabled", "System.Boolean") ||
                 !Value<bool>(r, object, kInteract, "get_CanTrigger", "System.Boolean")) continue;
             auto id = Value<int>(r, object, kInteract, "GetSID", "System.Int32");
@@ -154,9 +176,19 @@ class ItemPickup final {
                     "Azur.Gameplay.World.WorldInteract.WorldInteractActionBase"), object));
                 if (!action.Get() || r.Read<bool>(action.Get(), "m_Played", "System.Boolean")) continue;
             }
-            if (!Near(Value<Vec3>(r, object, kInteract, "GetWorldPosition", "UnityEngine.Vector3"), player, settings.distance)) continue;
-            bookDue_[id] = now + 3500;
-            r.Invoke(r.Method(kInteract, "TriggerInteractEvt", "System.Void", {kReason}), object, {&click_});
+            double distSq{};
+            if (!DistanceSq(Value<Vec3>(r, object, kInteract, "GetWorldPosition", "UnityEngine.Vector3"),
+                            player, settings.distance, distSq)) continue;
+            candidates.push_back({distSq, id, object});
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const BookCandidate& a, const BookCandidate& b) {
+            return a.distSq < b.distSq;
+        });
+        int sent{};
+        for (const auto& book : candidates) {
+            if (sent >= budget) break;
+            bookDue_[book.id] = now + 3500;
+            r.Invoke(r.Method(kInteract, "TriggerInteractEvt", "System.Void", {kReason}), book.object, {&click_});
             ++sent;
         }
         return sent;

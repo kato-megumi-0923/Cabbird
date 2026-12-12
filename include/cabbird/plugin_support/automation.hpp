@@ -6,10 +6,12 @@
 #include "cabbird/sdk/services/unity_metadata.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <stdexcept>
 #include <tuple>
@@ -227,7 +229,8 @@ public:
                                    std::function<bool(CabbirdIl2CppObjectV1*, std::string_view)> objectAccept = {},
                                    bool hitCollections = false,
                                    float hitDistance = 0.0f,
-                                   std::function<bool(Object*)> hitCollection = {}) {
+                                   std::function<bool(Object*)> hitCollection = {},
+                                   bool nearestFirst = false) {
         if (!PlayerValid(player)) return false;
         const auto* blocked = m.Resolve(r, m.Find(r, "Lens.Gameplay.Modules.Azur.WorldAdapter"),
             "IsBlockBattleByUI", "System.Boolean", {}, true);
@@ -241,17 +244,57 @@ public:
         if (!dictionary.get()) return false;
         auto objects = m.Enumerate(r, m.CollectionValues(r, dictionary.get()), kInteraction);
         std::optional<NativeState> state;
+        std::vector<std::size_t> order;
+        const auto nowMs = GetTickCount64();
+        if (nearestFirst) {
+            std::erase_if(recentDispatched_, [nowMs](const auto& entry) { return entry.second <= nowMs; });
+            struct Candidate {
+                bool cooledDown{};
+                double distSq{};
+                std::size_t index{};
+            };
+            std::vector<Candidate> candidates;
+            candidates.reserve(objects.size());
+            const double maxSq = static_cast<double>(distance) * distance;
+            for (std::size_t i{}; i < objects.size(); ++i) {
+                auto* object = objects[i].get();
+                if (!object) continue;
+                if (!m.Value<bool>(r, object, "get_IsEnabled", "System.Boolean") ||
+                    (!extendedDistance && !m.Value<bool>(r, object, "get_CanTrigger", "System.Boolean")))
+                    continue;
+                const auto point = m.Value<Vec3>(r, object, "GetWorldPosition", "UnityEngine.Vector3");
+                if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) continue;
+                const double dx = point.x - player.position[0];
+                const double dy = point.y - player.position[1];
+                const double dz = point.z - player.position[2];
+                const double distSq = dx * dx + dy * dy + dz * dz;
+                if (distSq > maxSq) continue;
+                const auto sid = m.Value<std::int32_t>(r, object, "GetSID", "System.Int32");
+                candidates.push_back({recentDispatched_.contains(sid), distSq, i});
+            }
+            std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+                if (a.cooledDown != b.cooledDown) return !a.cooledDown;
+                return a.distSq < b.distSq;
+            });
+            order.reserve(candidates.size());
+            for (const auto& c : candidates) order.push_back(c.index);
+        } else {
+            order.reserve(objects.size());
+            for (std::size_t step{}; step < objects.size(); ++step)
+                order.push_back((nextObject_ + step) % objects.size());
+        }
         // Hint/default actions can remain registered after a successful native
         // call. Rotate the start so they cannot starve other loaded pickups.
-        for (std::size_t step{}; step < objects.size(); ++step) {
-            const auto index = (nextObject_ + step) % objects.size();
+        for (const auto index : order) {
             auto* object = objects[index].get();
-            if (!object) continue;
-            if (!m.Value<bool>(r, object, "get_IsEnabled", "System.Boolean") ||
-                (!extendedDistance && !m.Value<bool>(r, object, "get_CanTrigger", "System.Boolean")))
-                continue;
+            if (!nearestFirst) {
+                if (!object) continue;
+                if (!m.Value<bool>(r, object, "get_IsEnabled", "System.Boolean") ||
+                    (!extendedDistance && !m.Value<bool>(r, object, "get_CanTrigger", "System.Boolean")))
+                    continue;
+            }
             const auto point = m.Value<Vec3>(r, object, "GetWorldPosition", "UnityEngine.Vector3");
-            if (!InDistance(point, player, distance)) continue;
+            if (!nearestFirst && !InDistance(point, player, distance)) continue;
             Root action(r, m.Invoke(r, m.Member(r, object, "GetAction", kAction), object));
             if (!action.get()) continue;
             const auto actionName = m.Name(r, action.get());
@@ -336,13 +379,15 @@ public:
                 // The object's native event retains invoker/status, animation,
                 // lifecycle-version checks and the graph's interaction callback.
                 m.Invoke(r, click_, object, args);
-                nextObject_ = (index + 1) % objects.size();
+                if (nearestFirst) recentDispatched_[sid] = nowMs + 1500;
+                else nextObject_ = (index + 1) % objects.size();
                 if (dispatchedSid) *dispatchedSid = sid;
                 return true;
             }
             void* args[]{&sid};
             if (m.Value<bool>(r, manager.get(), "TryTriggerButtonClick", "System.Boolean", {"System.Int32"}, args)) {
-                nextObject_ = (index + 1) % objects.size();
+                if (nearestFirst) recentDispatched_[sid] = nowMs + 1500;
+                else nextObject_ = (index + 1) % objects.size();
                 if (dispatchedSid) *dispatchedSid = sid;
                 return true;
             }
@@ -412,6 +457,7 @@ private:
     const Method* click_{};
     std::int32_t clickReason_{};
     std::size_t nextObject_{};
+    std::unordered_map<std::int32_t, std::uint64_t> recentDispatched_;
     // One hit per node per moment: the same node would otherwise be asked on every tick.
     std::int32_t lastHitSid_{};
     std::uint64_t lastHitTick_{};

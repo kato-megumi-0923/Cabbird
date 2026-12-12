@@ -485,7 +485,7 @@ CabbirdStatusV1 CABBIRD_CALL Tick(void* raw, const CabbirdIl2CppApiV2* api) noex
             [&](CabbirdIl2CppObjectV1* object, std::string_view) {
                 return c.chests.MatchesAny(c.methods, runtime, object);
             }, options->categories[1] != 0 && options->breakable != 0, options->gatherDistance,
-            std::move(instantMining));
+            std::move(instantMining), true);
         return Ok();
     } catch (const std::exception& e) { Failure(c, e.what()); }
       catch (...) { Failure(c, "Unexpected Game callback failure"); }
