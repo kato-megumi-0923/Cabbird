@@ -35,6 +35,9 @@ struct GroundOptions {
     bool knownHeight{true}, requireCollision{true}, immediate{true};
     float searchHeight{200};
     std::int32_t collisionMask{};
+    float clearRadius{};
+    Vec3 approachFrom{};
+    bool hasApproachFrom{};
 };
 
 class ManagedError : public std::runtime_error {
@@ -463,10 +466,26 @@ public:
                 "Ground destination is invalid");
         Require(options.collisionMask > 0, "Ground collision mask is unavailable");
         const auto search = SearchHeight(options.searchHeight);
+        Vec3 anchor = target;
         bool found{};
         if (options.knownHeight) {
-            found = Collision(m, target, target.y - 3.f, options.collisionMask, result);
-            if (!found && !options.requireCollision) { result = target; found = true; }
+            if (options.clearRadius > 0.f && FindClearAround(m, target, options, result)) {
+                result.y += .35f;
+                return true;
+            }
+            Vec3 nav{};
+            if (NavStandable(m, target, nav)) {
+                anchor = nav;
+                Vec3 probe{nav.x, nav.y + 1.5f, nav.z};
+                found = Collision(m, probe, nav.y - 2.0f, options.collisionMask, result);
+                if (!found) {
+                    result = nav;
+                    found = true;
+                }
+            } else {
+                found = Collision(m, target, target.y - 3.f, options.collisionMask, result);
+                if (!found && !options.requireCollision) { result = target; found = true; }
+            }
         } else {
             float hint{};
             const bool hinted = HeightHint(m, target, hint);
@@ -482,12 +501,13 @@ public:
         }
         if (!found) return false;
         if (!options.requireCollision) {
-            if (options.knownHeight) result = target;
+            if (options.knownHeight) result = anchor;
             result.y += .55f;
         } else if (options.knownHeight) {
-            target.y = std::abs(result.y - target.y) > 3.f || result.y < target.y - .5f
-                ? target.y + .55f : result.y + .35f;
-            result = target;
+            if (std::abs(result.y - anchor.y) > 3.f || result.y < anchor.y - .5f)
+                result.y = anchor.y + .55f;
+            else
+                result.y += .35f;
         } else result.y += options.immediate ? .45f : .55f;
         return true;
     }
@@ -514,6 +534,61 @@ private:
     }
     static float SearchHeight(float value) {
         return std::isfinite(value) && value > 1 && value < 2000 ? value : 200.f;
+    }
+    bool FindClearAround(const Managed& m, Vec3 target, const GroundOptions& options, Vec3& output) {
+        float dir_x = 1.f, dir_z = 0.f;
+        if (options.hasApproachFrom) {
+            const float dx = options.approachFrom.x - target.x;
+            const float dz = options.approachFrom.z - target.z;
+            const float len = std::sqrt(dx * dx + dz * dz);
+            if (len > .1f && std::isfinite(len)) {
+                dir_x = dx / len;
+                dir_z = dz / len;
+            }
+        }
+        constexpr float kCos[]{1.f, .70710678f, 0.f, -.70710678f, -1.f, -.70710678f, 0.f, .70710678f};
+        constexpr float kSin[]{0.f, .70710678f, 1.f, .70710678f, 0.f, -.70710678f, -1.f, -.70710678f};
+        for (const float radius : {options.clearRadius, options.clearRadius + 1.5f}) {
+            for (int i = 0; i < 8; ++i) {
+                const float rx = dir_x * kCos[i] - dir_z * kSin[i];
+                const float rz = dir_x * kSin[i] + dir_z * kCos[i];
+                const Vec3 probe_target{target.x + rx * radius, target.y, target.z + rz * radius};
+                Vec3 nav{};
+                if (!NavStandable(m, probe_target, nav) || std::abs(nav.y - target.y) > 6.f)
+                    continue;
+                Vec3 hit{};
+                const Vec3 probe{nav.x, nav.y + 1.5f, nav.z};
+                if (Collision(m, probe, nav.y - 2.0f, options.collisionMask, hit)) {
+                    if (std::abs(hit.y - nav.y) > .6f)
+                        continue;
+                    output = hit;
+                    return true;
+                }
+                if (!options.requireCollision) {
+                    output = nav;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    bool NavStandable(const Managed& m, Vec3 target, Vec3& output) {
+        Vec3 result = target;
+        float radius = 6.f, precision = .5f;
+        if (m.Call<bool>(nearest_, "System.Boolean", nullptr, {&target, &result, &radius, &precision}) &&
+            GroundValid(result, target, 36.f) && std::abs(result.y - target.y) <= 6.f) {
+            output = result;
+            return true;
+        }
+        std::int32_t areas = -1;
+        float max_distance = 6.f;
+        result = target;
+        if (m.Call<bool>(sample_, "System.Boolean", nullptr, {&target, &result, &max_distance, &areas}) &&
+            GroundValid(result, target, 36.f) && std::abs(result.y - target.y) <= 6.f) {
+            output = result;
+            return true;
+        }
+        return false;
     }
     bool HeightHint(const Managed& m, Vec3 target, float& result) {
         Vec3 origin{target.x, 0, target.z};

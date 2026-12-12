@@ -71,6 +71,7 @@ bool Valid(const Settings& s) {
 struct Intent {
     bool controlled{};
     bool ground{};
+    float clearRadius{};
     std::int32_t pointScene{};
     EntityMove move;
 };
@@ -366,12 +367,14 @@ void Queue(Context& c, const Model& model, std::uint64_t entity, bool controlled
     c.intent.store(std::move(intent));
 }
 void QueueToPosition(Context& c, const CabbirdUnityPlayerSnapshotV1& player,
-                     const std::array<double, 3>& position) {
+                     const std::array<double, 3>& position, float clear_radius = 0.f) {
     bool expected = false;
     if (!c.busy.compare_exchange_strong(expected, true))
         return;
     auto intent = std::make_shared<Intent>();
     intent->controlled = true;
+    intent->ground = c.groundEnabled.load();
+    intent->clearRadius = clear_radius;
     intent->move.entity = player.entity_id;
     intent->move.scene = player.generation;
     intent->move.player = player.entity_id;
@@ -387,7 +390,7 @@ void StartTrackedTeleport(Context& c, const CabbirdUnityPlayerSnapshotV1& player
     }
     if (!c.busy.load(std::memory_order_relaxed))
         BeginMotionHold(c, player);
-    QueueToPosition(c, player, target.position);
+    QueueToPosition(c, player, target.position, 3.5f);
     if (!c.busy.load(std::memory_order_relaxed))
         ReleaseMotionHold(c);
 }
@@ -401,6 +404,9 @@ struct MapCall {
     std::string error;
     bool knownHeight{true}, requireCollision{true}, immediate{true}, prepareHold{};
     float searchHeight{200};
+    float clearRadius{};
+    player_teleport::Vec3 approachFrom{};
+    bool hasApproachFrom{};
     std::array<double, 3> hold{};
 };
 CabbirdStatusV1 CABBIRD_CALL MapCallback(void* raw, const CabbirdIl2CppApiV2* api) noexcept {
@@ -429,7 +435,8 @@ CabbirdStatusV1 CABBIRD_CALL MapCallback(void* raw, const CabbirdIl2CppApiV2* ap
             const player_teleport::Vec3 target{static_cast<float>(call.position[0]), static_cast<float>(call.position[1]),
                 static_cast<float>(call.position[2])};
             call.found = map.Ground(managed, target,
-                {call.knownHeight, call.requireCollision, call.immediate, call.searchHeight, *call.owner.collisionMask}, result);
+                {call.knownHeight, call.requireCollision, call.immediate, call.searchHeight,
+                 *call.owner.collisionMask, call.clearRadius, call.approachFrom, call.hasApproachFrom}, result);
             if (call.found) call.position = {result.x, result.y, result.z};
             else if (call.prepareHold) {
                 const auto hold = map.GroundHold(managed, target, call.knownHeight, call.searchHeight);
@@ -537,7 +544,8 @@ void ApplyControlled(Context& c, const EntityMove& move, const CabbirdUnityPlaye
 }
 
 void StartExtraMove(Context& c, EntityMove move, const CabbirdUnityPlayerSnapshotV1& player,
-                    bool ground, std::optional<float> cursorSearch = std::nullopt) {
+                    bool ground, std::optional<float> cursorSearch = std::nullopt,
+                    float clear_radius = 0.f) {
     bool known_height = !cursorSearch;
     const float search_height = cursorSearch.value_or(200.f);
     if (move.kind == MoveKind::Relative)
@@ -557,6 +565,10 @@ void StartExtraMove(Context& c, EntityMove move, const CabbirdUnityPlayerSnapsho
         MapCall sample{c, MapOperation::Ground, move.position};
         sample.knownHeight = known_height;
         sample.searchHeight = search_height;
+        sample.clearRadius = clear_radius;
+        sample.approachFrom = {static_cast<float>(player.position[0]), static_cast<float>(player.position[1]),
+                               static_cast<float>(player.position[2])};
+        sample.hasApproachFrom = true;
         sample.prepareHold = true;
         if (!CallMap(sample)) {
             ExtraFailure(c, sample.error);
@@ -569,8 +581,12 @@ void StartExtraMove(Context& c, EntityMove move, const CabbirdUnityPlayerSnapsho
             c.busy.store(false);
             return;
         }
-        if (sample.found) move.position = sample.position;
-        else {
+        if (sample.found) {
+            LogInfo(c, "ground: (" + Number(move.position[0]) + ", " + Number(move.position[1]) + ", " +
+                           Number(move.position[2]) + ") -> (" + Number(sample.position[0]) + ", " +
+                           Number(sample.position[1]) + ", " + Number(sample.position[2]) + ")");
+            move.position = sample.position;
+        } else {
             // Kibo keeps the destination loaded for up to 3.5 s before sampling again.
             c.groundMove = move;
             c.groundKnownHeight = known_height;
@@ -2052,7 +2068,8 @@ void CABBIRD_CALL Update(void* raw, double delta) noexcept {
         }
         if (const auto intent = c.intent.exchange({})) {
             if (intent->controlled)
-                StartExtraMove(c, intent->move, player, intent->ground);
+                StartExtraMove(c, intent->move, player, intent->ground, std::nullopt,
+                               intent->clearRadius);
             else {
                 c.mover.Apply(intent->move, player, c.entities, c.transforms);
                 if (!c.mover.Busy()) {
