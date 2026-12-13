@@ -8292,7 +8292,7 @@ private:
     std::string settings_apply_error_;
     bool settings_save_pending_{};
     bool settings_route_restored_{};
-    bool notice_accepted_{};
+    bool notice_accepted_{true};
     bool notice_revealed_{};
     bool notice_body_layout_ready_{};
     bool notice_scrolled_to_bottom_{};
