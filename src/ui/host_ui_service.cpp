@@ -24,7 +24,7 @@
 namespace cabbird {
 namespace {
 
-std::atomic_bool g_menus_collapsed{};
+std::atomic_bool g_menus_collapsed{true};
 std::atomic_bool g_all_hidden{};
 std::atomic_bool g_menu_state_pending{true};
 std::atomic_bool g_management_expansion_requested{};

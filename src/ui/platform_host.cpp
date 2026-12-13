@@ -1176,6 +1176,7 @@ public:
         RecordPerformance(PlatformUiPerformanceStage::WindowState, phase_started);
         if (!window || !window->open) {
             settings_hotkey_capture_ = false;
+            cabbird::SetHostUiMenusCollapsed(true);
             return;
         }
         settings_hotkey_capture_drawn_ = false;
