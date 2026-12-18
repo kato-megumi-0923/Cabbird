@@ -632,6 +632,7 @@ void CABBIRD_CALL ProxySetNextWindowSize(
     const auto* context = UiProxyContext(user);
     auto callback = AcquireUiCallback(context);
     if (context != nullptr && context->scope != nullptr && !callback) return;
+    if (context != nullptr && context->overlay_only) return;
     if (context != nullptr && context->service != nullptr &&
         context->service->set_next_window_size != nullptr) {
         context->service->set_next_window_size(
@@ -1147,6 +1148,7 @@ void CABBIRD_CALL ProxySetNextWindowSizeConstraints(
     const auto* context = UiProxyContext(user);
     auto callback = AcquireUiCallback(context);
     if (context != nullptr && context->scope != nullptr && !callback) return;
+    if (context != nullptr && context->overlay_only) return;
     if (context != nullptr &&
         HasUiField<decltype(CabbirdUiServiceV1::set_next_window_size_constraints)>(
             context->service,
@@ -1162,6 +1164,7 @@ void CABBIRD_CALL ProxyGetWindowSize(void* user, float* width, float* height) {
     const auto* context = UiProxyContext(user);
     auto callback = AcquireUiCallback(context);
     if (context != nullptr && context->scope != nullptr && !callback) return;
+    if (context != nullptr && context->overlay_only) return;
     if (context != nullptr &&
         HasUiField<decltype(CabbirdUiServiceV1::get_window_size)>(
             context->service, offsetof(CabbirdUiServiceV1, get_window_size)) &&
@@ -3266,6 +3269,7 @@ CabbirdStatusV1 CABBIRD_CALL BeginWindowV1(
             context.ui_proxy_context->service->begin_window == nullptr) {
             return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "window stack is not ready");
         }
+        if (context.ui_proxy_context->overlay_only) return StatusV1(CABBIRD_STATUS_V1_OK);
         const CabbirdUiServiceV1* ui = reinterpret_cast<const CabbirdUiServiceV1*>(context.ui);
         if (ui == nullptr || ui->set_next_window_size == nullptr || ui->begin_window == nullptr) {
             return StatusV1(CABBIRD_STATUS_V1_UNAVAILABLE, "window rendering is not active");
